@@ -1,81 +1,68 @@
 # Tvarita AI Engine
 
-An independent Python AI/ML package for Tvarita Arts Collective. The implemented vision and search modules identify artwork candidates and retrieve caller-supplied cultural records.
+Independent, importable AI/ML components for Tvarita Arts Collective. This package owns model inference and reusable AI pipelines. The application backend owns orchestration with application data and all writes. The frontend owns user interaction and presentation.
 
 ## Development setup
 
-With Python 3.11 or later, run:
+Use Python 3.11 or later.
 
 ```sh
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-The base install has no third-party runtime dependencies. Optional extras are `vision`, `semantic`, `vector`, `speech`, `language`, and `ml`. Install an extra when its adapter is needed, for example `python -m pip install -e ".[vision]"`.
+The base install has no third-party runtime dependencies. Install only needed extras, such as `python -m pip install -e ".[vision,semantic,vector,speech,language,llm-openai]"`. Models load lazily. CPU and local files are the defaults. Configure CUDA or downloads explicitly with `ModelConfig` or the `TVARITA_*` environment variables in `.env.example`. Provider credentials belong in backend environment configuration, never source code.
 
-## Integration
+## Where the AI belongs in the application
+
+The frontend should collect inputs and display results. It should not load Python models, hold model credentials, call model providers directly, or decide permissions. The backend should call this package from its normal application services, supply trusted identity/role and authorized data, and validate every proposed action before any application write. Keep all model and provider credentials on the backend.
+
+| AI capability | Frontend responsibility | Backend responsibility | Package entry point |
+|---|---|---|---|
+| Folk/tribal artwork identification | Capture/upload artwork photo, show ranked candidates and unknown status | Validate image input, call inference, return candidates and similarity scores | `identify_art(image)`, `classify_art(image)` |
+| Image similarity and visual search | Display matching supplied artworks | Supply indexed artwork records and image paths, maintain/rebuild the in-process index | `search_by_image(image)`, `search_by_text(query)` |
+| Multilingual semantic search | Submit query in user language, display matching records and source metadata | Provide authorized cultural records and filters, configure semantic index | `semantic_search(query, filters)` |
+| Speech-to-text | Record or upload audio, show transcript, let user edit/correct it | Send audio to speech pipeline, preserve original transcript and timestamps | `transcribe_audio(audio)`; `stream_audio(chunks)` for PCM streaming |
+| Language detection and translation | Let user choose preferred language and display original/translated text | Check provider coverage, translate for application/LLM and optionally translate responses back | `translate_text(text, source, target)` |
+| Text-to-speech | Play returned audio and offer playback controls | Call configured speech provider and return audio bytes/file reference | `synthesize_speech(text, language)` |
+| Chat and four role agents | Chat interface and role-specific screens. Do not let user input choose privileged roles | Set role from trusted session/authorization context, supply history and relevant application data | `chat(message, role, history, context)` |
+| Product listing draft | Present editable title, description, materials, technique, and missing questions | Pass transcript plus image metadata, validate edited result before persistence | `generate_product_listing(transcript, image_metadata)` |
+| Cultural Q&A / RAG | Show answer and cited source labels | Load authorized cultural documents, build knowledge base, return retrieved sources and answer | `KnowledgeBase`, `retrieve_knowledge`, `generate_grounded_response` |
+| Cultural knowledge preservation | Capture consent; show transcript and draft for review, correction, and verification | Store original transcript and consent/provenance, pass them to extraction, persist reviewed records via application data layer | `extract_cultural_knowledge(transcript, metadata)` |
+| Artist/artwork/workshop recommendations | Collect interests, budget, age group, participant count, location; show recommendations and constraints | Supply current catalog, availability and location data; enforce authorization and freshness | `recommend_artworks`, `recommend_artisans`, `recommend_workshops` |
+| Demand prediction | Display prediction with appropriate context | Train on supplied historical data, prepare feature inputs, call trained model and assess drift | `train_demand_model(dataset)`, `predict_demand(model, features)` |
+
+The AI package does not provide screens, web servers, REST endpoints, authentication, or application persistence. Backend and frontend teams connect the responsibilities above through their existing application contracts. A returned tool request is only a proposal. The backend checks authorization, requests confirmation when needed, validates arguments, executes the operation, and reports the result.
+
+## Python integration
 
 ```python
-from tvarita_ai_engine import ModelConfig, ModelKey, model_registry
+from tvarita_ai_engine import ModelConfig, configure, identify_art, transcribe_audio, chat
+from tvarita_ai_engine.conversation import ConversationEngine
+from tvarita_ai_engine.conversation.providers import OpenAICompatibleProvider
 
-config = ModelConfig.from_env()
-key = ModelKey("example/local-model", config)
-# In a future adapter, call model_registry.get_or_load(key, factory),
-# where factory receives config and returns the initialized model.
+provider = OpenAICompatibleProvider(model="local-qwen", base_url="http://localhost:8000/v1")
+engine = ConversationEngine(provider)
+configure(config=ModelConfig(), conversation=engine)
+
+art_result = identify_art("artwork.jpg", top_k=3)
+voice = transcribe_audio("artisan-recording.wav", language="te")
+reply = chat(voice.original_transcription, role="artisan")
 ```
 
-Importing the package loads no models. Settings default to CPU and disallow downloads. Set process variables listed in `.env.example` or pass a `ModelConfig` directly. The package does not read dotenv files automatically. Future adapters must use these settings when initializing their providers.
+Call `configure(...)` once when the backend process starts, providing records and configured pipelines as needed. Model objects are shared through the process-local model registry. The role must come from trusted backend logic, not a user message. See [INTEGRATION.md](INTEGRATION.md) for signatures, expected structures, provider setup, and workflow examples.
 
-## Artwork identification and search
+## Model modules
 
-Install with `python -m pip install -e ".[vision,semantic,vector]"`.
+- `vision` uses pretrained CLIP for configurable art prompts and image/text similarity. Scores are similarities, not calibrated probabilities. Unknown thresholds require validation on representative data.
+- `search` uses multilingual E5 embeddings and FAISS over caller-supplied records.
+- `speech` uses Faster-Whisper for transcription and supports chunked PCM input through a synchronous streaming iterator. The application supplies recording and transport.
+- `language` provides language detection and IndicTrans2, with explicit provider fallback for configured language pairs.
+- `conversation` provides one LLM orchestration path, four trusted roles, structured outputs, and retrieval-grounded responses.
+- `knowledge` preserves source transcripts and generates consent/provenance-tagged, unverified drafts.
+- `recommendations` ranks supplied catalogs by content and caller-supplied constraints.
+- `prediction` contains optional traditional ML pipelines. Training requires real supplied data.
 
-```python
-from tvarita_ai_engine.search import ArtRecord, build_art_index
-from tvarita_ai_engine.vision import ArtIdentifier
+Language, voice, dialect, provider, and hardware coverage must be checked and evaluated for the deployment. Universal language recognition and real-time latency are not guaranteed. No artwork, speech, cultural, or prediction dataset is included, and no model accuracy is claimed.
 
-identifier = ArtIdentifier()
-identification = identifier.identify_art(image_path, top_k=3)
-embedding = identifier.embed_image(image_path)
-
-index = build_art_index(records)  # Iterable of ArtRecord objects
-similar = index.search_by_image(image_path, top_k=5)
-images = index.search_by_text("painted textile", top_k=5)
-captions = index.search_text_by_image(image_path, top_k=5)
-matches = index.semantic_search("चित्रकला", filters={"language": "en"}, top_k=5)
-record = index.get_artwork(artwork_id)
-```
-
-`ArtIdentifier(prompts=...)` takes a mapping of category names to sequences of descriptive prompts. Extend `DEFAULT_PROMPTS` or supply your own catalog. Classes are ranked by cosine similarity to normalized prompt prototypes. Optional `min_similarity` and `min_margin` cutoffs return the configured `unknown_label` while still returning ranked candidates. With both cutoffs unset, the classifier always returns its highest-ranked candidate. Choose cutoffs using representative labeled and out-of-catalog validation examples. Scores are uncalibrated similarities.
-
-`ClipEncoder.embed_text()` returns a text vector in the same space as `embed_image()`. Multilingual semantic retrieval uses a separate E5 space and can match query and record text in different languages. Metadata filters require exact values and all supplied keys. Hybrid ranking blends E5 cosine similarity and query-term coverage with configurable `lexical_weight`. Each hit includes its source record, cosine similarity, and ranking score. Rebuild the in-memory FAISS index when the records change.
-
-Default models are CLIP ViT-B/32 and multilingual E5-small. Preparing model files and evaluating performance on your collection are required for deployment decisions. Use cached models or pass local model paths through `ClipEncoder` and `E5Encoder`. Downloads remain disabled unless explicitly enabled using `ModelConfig` or `TVARITA_ALLOW_DOWNLOADS=true`. CPU is the default. Use `TVARITA_DEVICE=cuda` with a CUDA-enabled PyTorch installation for model inference. FAISS runs on CPU. For model details, see [CLIP](https://huggingface.co/openai/clip-vit-base-patch32), [multilingual E5-small](https://huggingface.co/intfloat/multilingual-e5-small), and [FAISS index metrics](https://github.com/facebookresearch/faiss/wiki/MetricType-and-distances).
-
-Run `python examples/art_inference.py PATH_TO_IMAGE --records PATH_TO_RECORDS --query "चित्रकला"`. The records and query arguments are optional. See [dataset formats](datasets/README.md) for inputs.
-
-## Optional ViT transfer learning
-
-Install with `python -m pip install -e ".[training]"`. Run `python scripts/train_vit.py PATH_TO_MANIFEST artifacts/vit --image-root PATH_TO_IMAGES --model PATH_TO_LOCAL_VIT`. The script freezes the pretrained ViT backbone and trains a new linear head. Brightness augmentation applies only to training images. It selects a checkpoint on validation macro F1, evaluates it on the held-out test set, and writes the backbone, processor, `classifier.pt`, and `metrics.json`. Metrics include accuracy, macro precision, recall, F1, and the confusion matrix with label order. Reported metrics are per image. The split audit lists artwork IDs by partition.
-
-## Module map
-
-- `vision` covers Indian folk and tribal art identification, artwork classification, and image similarity.
-- `search` covers multilingual semantic search.
-- `speech` covers speech-to-text and text-to-speech.
-- `language` covers Indian-language translation and language detection.
-- `conversation` covers LLM conversation, four role-specific agents, and retrieval-augmented generation.
-- `knowledge` covers cultural knowledge extraction and preservation.
-- `recommendations` covers artist and workshop recommendations.
-- `prediction` covers predictive machine learning.
-
-Application integration is through Python imports. See `STATE.md` for the current phase.
-
-
-## Speech and multilingual NLP
-
-Install with `python -m pip install -e ".[speech,language]"`. `SpeechPipeline` lazily loads Faster-Whisper (default `small`), detects spoken language, accepts an ISO language override, applies VAD and chunks long recordings. It returns original text and segment timestamps. File paths use Whisper audio decoding. File-like input uses SoundFile, converts to mono and peak-normalizes a temporary WAV. `LanguagePipeline` uses fastText identification and lazily loads IndicTrans2 only for requested translation. A configured provider can implement `translate(text, source_language, target_language)`. A synthesis adapter implements `synthesize(text, language, speed)` and returns audio bytes or a readable local path. Bhashini and IndicConformer remain extension points and are not enabled services. Model downloads require explicit opt-in.
-
-`SpeechResult` contains source transcription, detected language, segments, provider, optional translation, errors and warnings. `process_voice_input` translates to a different preferred language when configured. Pass regional names unchanged unless your provider has an evaluated glossary. Capabilities are listed in `tvarita_ai_engine.language.LANGUAGE_CAPABILITIES`, with provider language sets supplied at configuration time.
-
-Run `python examples/voice_input.py RECORDING.wav --language te`. Optional synthesis uses `--response "..." --response-language te` and requires a configured synthesis adapter in the calling Python application.
+For local dataset formats, see [datasets/README.md](datasets/README.md). Current implementation and evaluation status are in [STATE.md](STATE.md).
