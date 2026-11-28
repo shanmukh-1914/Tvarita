@@ -1,0 +1,5 @@
+"""Indic scripts and provider coverage, configured per deployment."""
+INDIC_LANGUAGES = {"te": "Telugu", "hi": "Hindi", "ta": "Tamil", "kn": "Kannada", "ml": "Malayalam", "bn": "Bengali", "mr": "Marathi", "gu": "Gujarati", "or": "Odia", "pa": "Punjabi", "en": "English"}
+LANGUAGE_CAPABILITIES = {"faster-whisper": {c: True for c in (*INDIC_LANGUAGES, "as", "ur", "ne")}, "indictrans2": "Configure exact checkpoint coverage", "indicconformer": "Configure exact checkpoint coverage", "bhashini": "Configure service coverage", "language-identification": {c: True for c in (*INDIC_LANGUAGES, "as", "ur", "ne")}}
+def capability_registry(*, indictrans_languages=(), conformer_languages=(), bhashini_languages=()):
+    return {"faster-whisper": LANGUAGE_CAPABILITIES["faster-whisper"], "language-identification": LANGUAGE_CAPABILITIES["language-identification"], "indictrans2": {c: True for c in indictrans_languages}, "indicconformer": {c: True for c in conformer_languages}, "bhashini": {c: True for c in bhashini_languages}}

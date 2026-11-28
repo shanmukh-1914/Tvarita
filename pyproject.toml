@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tvarita-ai-engine"
+version = "0.1.0"
+description = "Importable AI inference foundation for Tvarita Arts Collective"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+vision = ["torch", "transformers>=4.48,<6", "pillow", "numpy"]
+semantic = ["sentence-transformers>=3.4,<6", "numpy"]
+vector = ["faiss-cpu", "numpy"]
+speech = ["faster-whisper", "soundfile", "numpy"]
+language = ["torch", "transformers", "fasttext-wheel", "huggingface-hub"]
+ml = ["numpy", "pandas", "scikit-learn"]
+training = ["torch", "transformers>=4.48,<6", "pillow", "scikit-learn"]
+llm-openai = ["openai"]
+llm-gemini = ["google-genai"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
